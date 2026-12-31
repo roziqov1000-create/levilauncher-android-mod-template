@@ -70,7 +70,7 @@ jobs:
               if near: break
           if not best: sys.exit('manifest.json yoki mod kutubxonasi topilmadi')
           manifest, info, lib = best
-          info.update(name='SMP Web', author='SMP', description='SMP telefon uchun YouTube va brauzer')
+          info.update(name='SMP_Web', author='SMP', description='SMP telefon uchun YouTube va brauzer')
           print(json.dumps(info, indent=2))
           # faqat kutubxona va manifest: qolgan yig'ish fayllari paketga kirmaydi
           slim = '/tmp/' + os.path.basename(lib)
