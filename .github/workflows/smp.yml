@@ -53,7 +53,7 @@ jobs:
       - name: Tayyor faylni yig'ish
         run: |
           cat > /tmp/pack.py <<'PY'
-          import json, os, sys, zipfile
+          import json, os, shutil, subprocess, sys, zipfile
           files = [os.path.join(d, f) for d, _, fs in os.walk('.') for f in fs if not d.startswith('./.git')]
           for f in files:
               if f.endswith(('.levipack', '.zip', '.so', 'manifest.json')): print('topildi:', f, os.path.getsize(f))
@@ -66,26 +66,28 @@ jobs:
               libs = [f for f in files if os.path.basename(f) == entry]
               if not libs: continue
               near = [f for f in libs if os.path.dirname(f) == os.path.dirname(m)]
-              best = (m, info, (near or libs)[0], bool(near))
+              best = (m, info, (near or libs)[0])
               if near: break
           if not best: sys.exit('manifest.json yoki mod kutubxonasi topilmadi')
-          manifest, info, lib, staged = best
+          manifest, info, lib = best
           info.update(name='SMP Web', author='SMP', description='SMP telefon uchun YouTube va brauzer')
           print(json.dumps(info, indent=2))
-          items = {os.path.basename(lib): lib}
-          if staged:
-              root = os.path.dirname(manifest)
-              for f in files:
-                  if f.startswith(root + os.sep) and not f.endswith(('.levipack', '.zip')):
-                      if root.endswith('.') or 'CMake' in f or f.endswith(('.ninja', '.txt', '.cmake', '.o', '.a')): continue
-                      items[os.path.relpath(f, root)] = f
+          # faqat kutubxona va manifest: qolgan yig'ish fayllari paketga kirmaydi
+          slim = '/tmp/' + os.path.basename(lib)
+          shutil.copy(lib, slim)
+          strip = os.path.join(os.environ['ANDROID_NDK_HOME'], 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip')
+          subprocess.run([strip, '--strip-unneeded', slim], check=True)
+          items = {os.path.basename(lib): slim}
           os.makedirs('ready', exist_ok=True)
           for name in ('ready/SMP_Web.levipack', 'ready/SMP_Web.mcmod'):
               with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
                   for arc, path in items.items():
-                      if arc != 'manifest.json': z.write(path, arc)
+                      z.write(path, arc)
                   z.writestr('manifest.json', json.dumps(info, indent=2))
           print('tayyor:', sorted(items))
+          size = os.path.getsize('ready/SMP_Web.mcmod')
+          print(f'::notice::SMP_Web.mcmod hajmi: {size / 1048576:.2f} MB')
+          if size > 30 * 1048576: sys.exit('paket juda katta')
           PY
           python3 /tmp/pack.py
 
