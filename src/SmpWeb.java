@@ -8,8 +8,12 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.PixelCopy;
@@ -320,7 +324,16 @@ public final class SmpWeb {
             + " if(typeof Peer==='undefined'){say('off','Internet yo\\u2019q yoki ulanish kutubxonasi yuklanmadi');return}\n"
             + " navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})\n"
             + " .then(function(s){if(g!==gen)return;stream=s;mute(isMuted);join('a',g)})\n"
-            + " .catch(function(e){say('off','Mikrofon ishlamadi: '+e.name)})}\n"
+            + " .catch(function(e){if(g!==gen)return;if(e.name==='NotReadableError')own(g);else say('off','Mikrofon ishlamadi: '+e.name)})}\n"
+            + "var ctx=null,out=null,next=0;\n"
+            + "function own(g){\n"
+            + " try{ctx=new AudioContext({sampleRate:16000});ctx.resume();out=ctx.createMediaStreamDestination();stream=out.stream;mute(isMuted);Smp.record();join('a',g)}\n"
+            + " catch(e){say('off','Mikrofon ishlamadi: '+e.name)}}\n"
+            + "function pcm(d){\n"
+            + " if(!ctx)return;var raw=atob(d),n=raw.length>>1,buf=ctx.createBuffer(1,n,16000),f=buf.getChannelData(0);\n"
+            + " for(var i=0;i<n;i++){var v=raw.charCodeAt(2*i)|(raw.charCodeAt(2*i+1)<<8);f[i]=(v>32767?v-65536:v)/32768}\n"
+            + " var src=ctx.createBufferSource();src.buffer=buf;src.connect(out);\n"
+            + " var now=ctx.currentTime;if(next<now||next>now+0.6)next=now+0.1;src.start(next);next+=buf.duration}\n"
             + "function join(role,g){\n"
             + " var p=new Peer(key+role);peer=p;\n"
             + " p.on('open',function(){if(g!==gen)return;if(role==='a')say('wait','Do\\u2019stingiz kutilmoqda...');else dial(g)});\n"
@@ -341,8 +354,138 @@ public final class SmpWeb {
             + "</script>\n"
             ;
 
+    private static volatile int recording;     // har yangi yozuvda oshadi; eski oqim o'zi to'xtaydi
+    private static volatile int discordRecording;
+
+    /** Brauzer mikrofonni ocholmasa (NotReadableError), ovozni ilovaning o'zi yozib sahifaga beradi. */
+    private static void record() {
+        final int mine = ++recording;
+        new Thread("smp-mic") {
+            @Override public void run() {
+                AudioRecord r = null;
+                try {
+                    int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    r = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 6400));
+                    r.startRecording();
+                    if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("mic band");
+                    byte[] buf = new byte[3200];           // 0.1 soniya
+                    while (recording == mine) {
+                        int n = r.read(buf, 0, buf.length);
+                        if (n <= 0) throw new IllegalStateException("read " + n);
+                        final String data = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP);
+                        UI.post(new Runnable() {
+                            @Override public void run() {
+                                if (recording == mine && voiceWeb != null) voiceWeb.evaluateJavascript("pcm('" + data + "')", null);
+                            }
+                        });
+                    }
+                } catch (Throwable t) {
+                    Log.e(TAG, "record", t);
+                    UI.post(new Runnable() {
+                        @Override public void run() {
+                            voiceState = "off";
+                            voiceText = "Mikrofon band: boshqa ilovalarni yopib, telefonni qayta yoqing";
+                            paintVoice();
+                        }
+                    });
+                } finally {
+                    if (r != null) r.release();
+                }
+            }
+        }.start();
+    }
+
+    /** Discord sahifasi mikrofonni ocholmasa, ovozni shu yerdan oladi. */
+    private static void discordRecord() {
+        final int mine = ++discordRecording;
+        new Thread("smp-discord-mic") {
+            @Override public void run() {
+                AudioRecord r = null;
+                try {
+                    int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    r = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 6400));
+                    r.startRecording();
+                    if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("mic band");
+                    byte[] buf = new byte[3200];
+                    while (discordRecording == mine) {
+                        int n = r.read(buf, 0, buf.length);
+                        if (n <= 0) throw new IllegalStateException("read " + n);
+                        final String data = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP);
+                        UI.post(new Runnable() {
+                            @Override public void run() {
+                                if (discordRecording == mine && discordWeb != null)
+                                    discordWeb.evaluateJavascript("window.smpPcm&&smpPcm('" + data + "')", null);
+                            }
+                        });
+                    }
+                } catch (Throwable t) {
+                    Log.e(TAG, "discordRecord", t);
+                    UI.post(new Runnable() {
+                        @Override public void run() { toast("Mikrofon ochilmadi: boshqa ilovalarni yopib, telefonni qayta yoqing"); }
+                    });
+                } finally {
+                    if (r != null) r.release();
+                }
+            }
+        }.start();
+    }
+
+    /** Faqat mikrofonni boshlash va to'xtatish; discord.com sahifasidagina ishlaydi. */
+    public static final class DiscordBridge {
+        @JavascriptInterface public void start() {
+            UI.post(new Runnable() {
+                @Override public void run() {
+                    String url = discordWeb == null ? null : discordWeb.getUrl();
+                    if (url == null || !url.startsWith("https://discord.com/")) return;
+                    if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        activity.requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, 7301);
+                        toast("Mikrofonga ruxsat bering, keyin kanalga qayta kiring");
+                        return;
+                    }
+                    discordRecord();
+                }
+            });
+        }
+        @JavascriptInterface public void stop() { discordRecording++; }
+    }
+
+    private static final String DISCORD_MIC = ""
+            + "(function(){\n"
+            + "if(window.__smp||!navigator.mediaDevices)return;window.__smp=1;\n"
+            + "var ctx=null,dest=null,next=0,tracks=[],timer=null;\n"
+            + "var md=navigator.mediaDevices,orig=md.getUserMedia.bind(md);\n"
+            + "function own(){\n"
+            + " if(!ctx){ctx=new AudioContext({sampleRate:16000});dest=ctx.createMediaStreamDestination()}\n"
+            + " ctx.resume();var t=dest.stream.getAudioTracks()[0].clone();tracks.push(t);SmpMic.start();\n"
+            + " if(!timer)timer=setInterval(function(){tracks=tracks.filter(function(x){return x.readyState!=='ended'});\n"
+            + "  if(!tracks.length){clearInterval(timer);timer=null;SmpMic.stop()}},1000);\n"
+            + " return new MediaStream([t])}\n"
+            + "md.getUserMedia=function(c){return orig(c).catch(function(e){\n"
+            + " if(c&&c.audio&&!c.video&&(e.name==='NotReadableError'||e.name==='AbortError'))return own();throw e})};\n"
+            + "window.smpPcm=function(d){\n"
+            + " if(!ctx)return;var raw=atob(d),n=raw.length>>1,buf=ctx.createBuffer(1,n,16000),f=buf.getChannelData(0);\n"
+            + " for(var i=0;i<n;i++){var v=raw.charCodeAt(2*i)|(raw.charCodeAt(2*i+1)<<8);f[i]=(v>32767?v-65536:v)/32768}\n"
+            + " var src=ctx.createBufferSource();src.buffer=buf;src.connect(dest);\n"
+            + " var now=ctx.currentTime;if(next<now||next>now+0.6)next=now+0.1;src.start(next);next+=buf.duration};\n"
+            + "var inVoice=false,tries=0;\n"
+            + "setInterval(function(){\n"
+            + " var v=!!document.querySelector('[aria-label=\"Disconnect\"]');\n"
+            + " if(v&&!inVoice)tries=20;inVoice=v;\n"
+            + " if(!v||tries<=0)return;tries--;\n"
+            + " var b=document.querySelector('button[aria-label=\"Unmute\"],button[aria-label=\"Mute\"][aria-checked=\"true\"]');\n"
+            + " if(b){b.click();tries=0}},700);\n"
+            + "})();\n"
+            ;
+
     /** Sahifadan holatni qabul qiladi. */
     public static final class Bridge {
+        @JavascriptInterface public void record() {
+            UI.post(new Runnable() {
+                @Override public void run() { SmpWeb.record(); }
+            });
+        }
         @JavascriptInterface public void status(final String state, final String text) {
             UI.post(new Runnable() {
                 @Override public void run() { voiceState = state; voiceText = text; paintVoice(); }
@@ -457,6 +600,7 @@ public final class SmpWeb {
     }
 
     private static void startVoice(final String key) {
+        recording++;
         voiceState = "wait";
         voiceText = "Ulanmoqda...";
         paintVoice();
@@ -500,6 +644,7 @@ public final class SmpWeb {
     }
 
     private static void stopVoice() {
+        recording++;                        // o'zimizning yozuv oqimi ham to'xtaydi
         if (voiceWeb != null) voiceWeb.loadUrl("about:blank");   // mikrofon va ulanish to'xtaydi
         voiceState = "off";
         voiceText = "Ulanmagan";
@@ -542,7 +687,13 @@ public final class SmpWeb {
         set.setDisplayZoomControls(false);
         set.setMediaPlaybackRequiresUserGesture(false);
         set.setUserAgentString(DESKTOP);
+        discordWeb.addJavascriptInterface(new DiscordBridge(), "SmpMic");
         discordWeb.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap icon) { inject(view, url); }
+            @Override public void onPageFinished(WebView view, String url) { inject(view, url); }
+            private void inject(WebView view, String url) {
+                if (url.startsWith("https://discord.com/")) view.evaluateJavascript(DISCORD_MIC, null);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return !url.startsWith("http://") && !url.startsWith("https://");
             }
@@ -551,7 +702,7 @@ public final class SmpWeb {
             @Override public void onPermissionRequest(PermissionRequest request) { microphone(request); }
         });
 
-        button(bar, "\u23FB", new View.OnClickListener() { @Override public void onClick(View v) { closeDiscord(); } });
+        button(bar, "\u2715", new View.OnClickListener() { @Override public void onClick(View v) { closeDiscord(); } });
         button(bar, "\u25C0", new View.OnClickListener() { @Override public void onClick(View v) { if (discordWeb.canGoBack()) discordWeb.goBack(); } });
         button(bar, "\u2581", new View.OnClickListener() { @Override public void onClick(View v) { hideDiscord(); } });
         button(bar, "\u26F6", new View.OnClickListener() { @Override public void onClick(View v) { discordFull = !discordFull; place(discord, discordFull); } });
@@ -567,11 +718,12 @@ public final class SmpWeb {
         if (discord == null || !discordShown) return;
         discordShown = false;
         discord.hide();
-        toast("Discord orqa fonda ishlayapti. To'liq o'chirish: Discord'ni ochib \u23FB ni bosing");
+        toast("Discord orqa fonda ishlayapti. To'liq o'chirish: Discord'ni ochib \u2715 ni bosing");
     }
 
     private static void closeDiscord() {
         if (discord == null) return;
+        discordRecording++;                      // yozuv to'xtaydi
         try {
             discordWeb.loadUrl("about:blank");   // suhbat va mikrofon to'xtaydi
             discord.dismiss();
