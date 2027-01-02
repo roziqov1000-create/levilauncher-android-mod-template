@@ -6,6 +6,17 @@ var SYSTEM = "Sen o'zbek tilida javob beradigan yordamchisan: kod, fayllar va Mi
   "Addon so'ralsa to'liq ber: BP/manifest.json, RP/manifest.json (yangi tasodifiy UUID, o'zaro dependency) va barcha kerakli fayllar. " +
   "Foydalanuvchida faqat telefon bor: oxirida faylni qayerga qo'yish va qanday sinashni qisqa, raqamlangan qadamlarda tushuntir. " +
   "O'zing sinamagan narsani ishlaydi deb aytma.";
+var STYLE = {
+  ogil: "Foydalanuvchi o'g'il bola: do'stona, sodda va dadil ohangda gaplash, 'aka' yoki 'do'stim' deb murojaat qilsang bo'ladi.",
+  qiz: "Foydalanuvchi qiz bola: do'stona, muloyim va hurmatli ohangda gaplash."
+};
+var TALK = "O'zbek tilida, jonli va oddiy gaplash; kod bo'lmagan mavzularda ham yordam ber. Yordam sifati hamma uchun bir xil. " +
+  "Suhbat doim yoshga mos va do'stona bo'lsin, ishqiy yoki noz-karashmali ohang ishlatma.\n" +
+  "LeviLauncher .mcmod so'ralsa: bu native C++ mod, shablon github.com/QYCottage/levilauncher-android-mod-template. Ilovada yig'ib bo'lmaydi, GitHub Actions kerak. " +
+  "Kodni ber va qadamlarni havola bilan ayt: 1) shablonni fork qilish: https://github.com/QYCottage/levilauncher-android-mod-template/fork " +
+  "2) fayllarni yuklash: https://github.com/FOYDALANUVCHI/levilauncher-android-mod-template/upload/main/src " +
+  "3) Actions bo'limida ✅ kutish, Artifacts'dan yuklab olish. FOYDALANUVCHI o'rniga uning GitHub nomini so'ra. Mod kodi kompilyatsiyada xato berishi mumkinligini ayt.";
+function system() { return SYSTEM + '\n' + TALK + (STYLE[cfg('who')] ? '\n' + STYLE[cfg('who')] : ''); }
 var turns = [], pending = [], archive = null, made = new Map(), waiting = {}, seq = 0;
 
 /* ---------- zip (.mcaddon, .mcpack, .zip) ---------- */
@@ -202,7 +213,7 @@ async function send() {
   bubble('u', (pending.length ? '📎 ' + pending.map(function (p) { return p.name; }).join(', ') + '\n' : '') + text);
   var wait = bubble('a', 'Yozyapti...');
   try {
-    var res = await chat([{ role: 'system', content: SYSTEM }].concat(turns, [msg]));
+    var res = await chat([{ role: 'system', content: system() }].concat(turns, [msg]));
     var answer = res.choices && res.choices[0] && res.choices[0].message.content;
     if (!answer) throw new Error('bo\'sh javob keldi');
     turns.push(msg, { role: 'assistant', content: answer });
@@ -213,7 +224,7 @@ async function send() {
     for (var round = 1; errors.length && round <= 2; round++) {
       bubble('e', 'Tekshiruvda xato topildi, tuzatilyapti (' + round + '/2):\n' + errors.join('\n'));
       var fix = { role: 'user', content: 'Tekshiruvda xatolar chiqdi:\n' + errors.join('\n') + '\nTuzatilgan fayllarni TO\'LIQ qayta ber.' };
-      res = await chat([{ role: 'system', content: SYSTEM }].concat(turns, [fix]));
+      res = await chat([{ role: 'system', content: system() }].concat(turns, [fix]));
       answer = res.choices[0].message.content || '';
       turns.push(fix, { role: 'assistant', content: answer });
       errors = render(answer);
@@ -236,7 +247,7 @@ function fill() {
   var n = $('slot').value;
   $('base').value = cfg('base' + n) || $('provider').value; $('key').value = cfg('key' + n); $('model').value = cfg('model' + n); $('models').hidden = true;
 }
-$('cfg').onclick = function () { fill(); $('set').style.display = 'block'; };
+$('cfg').onclick = function () { fill(); $('who').value = cfg('who'); $('set').style.display = 'block'; };
 $('slot').onchange = fill;
 $('provider').onchange = function () { $('base').value = $('provider').value; $('model').value = ''; $('models').hidden = true; };
 function store() {
@@ -254,5 +265,5 @@ $('load').onclick = async function () {
   } catch (e) { alert(e.message); }
 };
 $('models').onchange = function () { if ($('models').selectedIndex) $('model').value = $('models').value; };
-$('ok').onclick = function () { store(); $('set').style.display = 'none'; };
+$('ok').onclick = function () { store(); try { localStorage.setItem('who', $('who').value); } catch (e) {} $('set').style.display = 'none'; };
 if (!cfg('key')) $('cfg').onclick();
