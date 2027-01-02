@@ -16,7 +16,15 @@ var TALK = "O'zbek tilida, jonli va oddiy gaplash; kod bo'lmagan mavzularda ham 
   "Kodni ber va qadamlarni havola bilan ayt: 1) shablonni fork qilish: https://github.com/QYCottage/levilauncher-android-mod-template/fork " +
   "2) fayllarni yuklash: https://github.com/FOYDALANUVCHI/levilauncher-android-mod-template/upload/main/src " +
   "3) Actions bo'limida ✅ kutish, Artifacts'dan yuklab olish. FOYDALANUVCHI o'rniga uning GitHub nomini so'ra. Mod kodi kompilyatsiyada xato berishi mumkinligini ayt.";
-function system() { return SYSTEM + '\n' + TALK + (STYLE[cfg('who')] ? '\n' + STYLE[cfg('who')] : ''); }
+var ADDON = "Addon so'ralganda tez 'imkonsiz' dema. Avval so'rovni qismlarga bo'l: qaysi qismi Script API bilan bo'ladi, qaysi qismi bo'lmaydi. " +
+  "Bo'ladigan qismini darhol TO'LIQ ishlaydigan birinchi versiya qilib yoz (bo'sh funksiya va 'shu yerga kod yozing' qoldirma), keyin nimasi yo'qligini qisqa ayt.\n" +
+  "Bedrock ma'lumotlari: @minecraft/server 2.10.0, @minecraft/server-ui 2.2.0, min_engine_version [1,26,50], manifest format_version 2, script moduli entry scripts/main.js. " +
+  "O'yinchi holati: system.runInterval ichida world.getAllPlayers(), p.location, p.getRotation(). Kamera: p.camera.setCamera('minecraft:free', {location, rotation:{x,y}, " +
+  "easeOptions:{easeTime, easeType: EasingType.InOutSine}}), qaytarish p.camera.clear(). Menyu: ActionFormData.button().show(p), ModalFormData.textField(yorliq, namuna). " +
+  "Menyuni ochish uchun world.afterEvents.itemUse va vanilla buyum (masalan minecraft:compass) ishlat, shunda rasm kerak bo'lmaydi. Saqlash: setDynamicProperty (JSON matn, 30000 belgidan kichik).\n" +
+  "Replay: harakatni har 2 tickda massivga yozib, vanilla armor_stand yoki boshqa entity'ni teleport qilib qayta o'ynatsa bo'ladi; kamera nuqtalari orasida easeOptions bilan silliq o'tiladi. " +
+  "O'yinchi skinini nusxalab va videoni faylga eksport qilib bo'lmaydi (ekran yozish bilan olinadi). Siz PNG rasm yarata olmaysan.";
+function system() { return SYSTEM + '\n' + ADDON + '\n' + TALK + (STYLE[cfg('who')] ? '\n' + STYLE[cfg('who')] : ''); }
 var turns = [], pending = [], archive = null, made = new Map(), waiting = {}, seq = 0;
 
 /* ---------- zip (.mcaddon, .mcpack, .zip) ---------- */
@@ -129,7 +137,12 @@ function check(files) {
 /* ---------- javobni ko'rsatish ---------- */
 function render(text) {
   var box = bubble('a'), re = /<<<FILE ([^\n]+)\n([\s\S]*?)\n?>>>END|```[\w-]*\n([\s\S]*?)```/g, last = 0, m, changed = [];
-  function plain(t) { if (t.trim()) box.appendChild(el('div', '', t.trim())); }
+  function plain(t) {
+    if (!t.trim()) return;
+    var d = el('div');
+    t.trim().split('**').forEach(function (part, i) { d.appendChild(i % 2 ? el('b', '', part) : document.createTextNode(part)); });
+    box.appendChild(d);
+  }
   while ((m = re.exec(text))) {
     plain(text.slice(last, m.index)); last = re.lastIndex;
     if (m[3] !== undefined) { box.appendChild(el('pre', '', m[3])); continue; }
