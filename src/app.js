@@ -2,8 +2,11 @@
 var $ = function (id) { return document.getElementById(id); };
 var SYSTEM = "Sen o'zbek tilida javob beradigan yordamchisan: kod, fayllar va Minecraft Bedrock addonlari bilan ishlaysan. " +
   "Aniq bo'lmagan narsani taxmin qilma, bilmasang ayt. Faylni yaratganda yoki o'zgartirganda uning TO'LIQ matnini aynan shu shaklda ber:\n" +
-  "<<<FILE yo'l/nomi\n...to'liq matn...\n>>>END";
-var turns = [], pending = [], archive = null, waiting = {}, seq = 0;
+  "<<<FILE yo'l/nomi\n...to'liq matn...\n>>>END\n" +
+  "Addon so'ralsa to'liq ber: BP/manifest.json, RP/manifest.json (yangi tasodifiy UUID, o'zaro dependency) va barcha kerakli fayllar. " +
+  "Foydalanuvchida faqat telefon bor: oxirida faylni qayerga qo'yish va qanday sinashni qisqa, raqamlangan qadamlarda tushuntir. " +
+  "O'zing sinamagan narsani ishlaydi deb aytma.";
+var turns = [], pending = [], archive = null, made = new Map(), waiting = {}, seq = 0;
 
 /* ---------- zip (.mcaddon, .mcpack, .zip) ---------- */
 var CRC = (function () { var t = [], n, k, c; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -81,6 +84,37 @@ async function attach(file) {
 }
 function chips() { $('chips').textContent = pending.length ? 'Biriktirildi: ' + pending.map(function (p) { return p.name; }).join(', ') : ''; }
 
+/* ---------- tekshirish: JSON, JavaScript sintaksisi, manifest ---------- */
+function noComments(s) { return s.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, str) { return str || ''; }); }
+function check(files) {
+  var errors = [], manifests = [], uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  files.forEach(function (body, path) {
+    if (/\.json$/i.test(path)) {
+      var data;
+      try { data = JSON.parse(noComments(body)); } catch (e) { errors.push(path + ': JSON xato: ' + e.message); return; }
+      if (/manifest\.json$/i.test(path)) manifests.push([path, data]);
+    } else if (/\.js$/i.test(path)) {
+      var code = body.replace(/^\s*import\s[\s\S]*?from\s*['"][^'"]+['"]\s*;?/gm, '').replace(/^\s*import\s*['"][^'"]+['"]\s*;?/gm, '')
+        .replace(/^\s*export\s*(\*|\{)[^;\n]*;?/gm, '').replace(/^(\s*)export\s+default\s+/gm, '$1void ').replace(/^(\s*)export\s+/gm, '$1');
+      try { new AsyncFunction(code); } catch (e) { errors.push(path + ': JavaScript xato: ' + e.message); }
+    }
+  });
+  var seen = {}, headers = {};
+  manifests.forEach(function (m) { if (m[1].header) headers[m[1].header.uuid] = 1; });
+  manifests.forEach(function (m) {
+    var d = m[1];
+    if (!d.header || !Array.isArray(d.modules)) { errors.push(m[0] + ': header yoki modules yo\'q'); return; }
+    [d.header].concat(d.modules).forEach(function (x) {
+      if (!uuid.test(x.uuid || '')) errors.push(m[0] + ': UUID noto\'g\'ri: ' + x.uuid);
+      else if (seen[x.uuid]) errors.push(m[0] + ': UUID takrorlangan: ' + x.uuid);
+      seen[x.uuid] = 1;
+    });
+    if (manifests.length > 1) (d.dependencies || []).forEach(function (x) { if (x.uuid && !headers[x.uuid]) errors.push(m[0] + ': dependency UUID hech bir paketga mos emas'); });
+  });
+  return errors;
+}
+
 /* ---------- javobni ko'rsatish ---------- */
 function render(text) {
   var box = bubble('a'), re = /<<<FILE ([^\n]+)\n([\s\S]*?)\n?>>>END|```[\w-]*\n([\s\S]*?)```/g, last = 0, m, changed = [];
@@ -92,11 +126,11 @@ function render(text) {
       var card = el('div', 'f'); card.appendChild(el('b', '', '📄 ' + path)); card.appendChild(el('pre', '', body.length > 1500 ? body.slice(0, 1500) + '\n...' : body));
       var s = el('button', '', 'Saqlash'); s.onclick = function () { Native.save(path.split('/').pop(), b64(new TextEncoder().encode(body))); };
       card.appendChild(s); box.appendChild(card);
-      if (archive) changed.push([path, body]);
+      changed.push([path, body]);
     })(m[1].trim(), m[2]);
   }
   plain(text.slice(last));
-  if (changed.length) {
+  if (changed.length && archive) {
     var target = archive, b = el('button', '', 'O\'zgarishlar bilan ' + target.name + ' ni saqlash');
     b.onclick = function () {
       var copy = new Map(target.files);
@@ -106,16 +140,46 @@ function render(text) {
     };
     box.appendChild(b);
   }
+  if (changed.length && !archive) {
+    changed.forEach(function (c) { made.set(c[0], c[1]); });
+    if (Array.from(made.keys()).some(function (p) { return /manifest\.json$/.test(p); })) {
+      var a = el('button', '', 'Addonni .mcaddon qilib saqlash');
+      a.onclick = function () {
+        var out = new Map();
+        made.forEach(function (body, path) { out.set(path, new TextEncoder().encode(body)); });
+        Native.save('addon.mcaddon', b64(zip(out)));
+      };
+      box.appendChild(a);
+    }
+  }
   $('chat').scrollTop = 1e9;
+  if (!changed.length) return [];
+  var all = new Map();
+  if (archive) archive.files.forEach(function (d, n) { if (/\.(json|js)$/i.test(n)) all.set(n, textOf(d)); });
+  else made.forEach(function (d, n) { all.set(n, d); });
+  changed.forEach(function (c) { all.set(c[0], c[1]); });
+  var paths = changed.map(function (c) { return c[0]; });
+  return check(all).filter(function (e) { return paths.some(function (p) { return e.indexOf(p + ':') === 0; }); });
 }
 
 /* ---------- AI bilan gaplashish ---------- */
 function cfg(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
-function call(path, body) {
+function call(path, body, n) {
+  n = n || '';
   return new Promise(function (resolve, reject) {
     var id = ++seq; waiting[id] = { ok: resolve, no: reject };
-    Native.request(id, (cfg('base') || $('provider').value).replace(/\/+$/, '') + path, cfg('key'), body ? JSON.stringify(body) : '');
+    if (body) body.model = cfg('model' + n);
+    Native.request(id, cfg('base' + n).replace(/\/+$/, '') + path, cfg('key' + n), body ? JSON.stringify(body) : '');
   });
+}
+async function chat(messages) {
+  var last;
+  for (var n of ['', '2', '3']) {
+    if (!cfg('key' + n) || !cfg('model' + n)) continue;
+    try { return await call('/chat/completions', { messages: messages }, n); }
+    catch (e) { last = e; if (e.status !== 0 && e.status !== 429 && e.status < 500) throw e; bubble('e', (n || '1') + '-kalit: ' + e.message + ' Keyingisi sinaladi.'); }
+  }
+  throw last || new Error('Sozlamada kalit yo\'q');
 }
 window.onReply = function (id, status, text) {
   var w = waiting[id]; delete waiting[id]; if (!w) return;
@@ -123,7 +187,8 @@ window.onReply = function (id, status, text) {
   if (status >= 200 && status < 300 && data) return w.ok(data);
   var err = data && (data.error || (data[0] && data[0].error));
   var why = status === 429 ? 'Limit tugadi, biroz kuting. ' : status === 401 || status === 403 ? 'Kalit qabul qilinmadi. ' : '';
-  w.no(new Error(why + (err && err.message ? err.message : text.slice(0, 300)) + (status ? ' (' + status + ')' : '')));
+  var error = new Error(why + (err && err.message ? err.message : text.slice(0, 300)) + (status ? ' (' + status + ')' : ''));
+  error.status = status; w.no(error);
 };
 var busy = false;
 async function send() {
@@ -137,12 +202,24 @@ async function send() {
   bubble('u', (pending.length ? '📎 ' + pending.map(function (p) { return p.name; }).join(', ') + '\n' : '') + text);
   var wait = bubble('a', 'Yozyapti...');
   try {
-    var res = await call('/chat/completions', { model: cfg('model'), messages: [{ role: 'system', content: SYSTEM }].concat(turns, [msg]) });
+    var res = await chat([{ role: 'system', content: SYSTEM }].concat(turns, [msg]));
     var answer = res.choices && res.choices[0] && res.choices[0].message.content;
     if (!answer) throw new Error('bo\'sh javob keldi');
     turns.push(msg, { role: 'assistant', content: answer });
     pending = []; chips(); $('text').value = '';
-    wait.remove(); render(answer);
+    wait.remove();
+    var errors = render(answer);
+    // xato topilsa, AI'ga o'zi qaytaradi (ko'pi bilan 2 marta)
+    for (var round = 1; errors.length && round <= 2; round++) {
+      bubble('e', 'Tekshiruvda xato topildi, tuzatilyapti (' + round + '/2):\n' + errors.join('\n'));
+      var fix = { role: 'user', content: 'Tekshiruvda xatolar chiqdi:\n' + errors.join('\n') + '\nTuzatilgan fayllarni TO\'LIQ qayta ber.' };
+      res = await chat([{ role: 'system', content: SYSTEM }].concat(turns, [fix]));
+      answer = res.choices[0].message.content || '';
+      turns.push(fix, { role: 'assistant', content: answer });
+      errors = render(answer);
+    }
+    if (errors.length) bubble('e', 'Hali xato bor:\n' + errors.join('\n'));
+    else if (answer.indexOf('<<<FILE ') >= 0) bubble('a', '✅ Sintaksis tekshiruvidan o\'tdi. O\'yinda sinalmagan.');
     if (res.choices[0].finish_reason === 'length') bubble('e', 'Javob uzilib qoldi, "davom et" deb yozing.');
   } catch (e) { wait.remove(); bubble('e', e.message); }
   busy = false; $('send').disabled = false;
@@ -154,18 +231,22 @@ $('pick').onchange = async function () {
   for (var f of Array.from($('pick').files)) { try { await attach(f); } catch (e) { bubble('e', e.message); } }
   $('pick').value = ''; chips();
 };
-$('new').onclick = function () { turns = []; pending = []; archive = null; chips(); $('chat').textContent = ''; };
-$('cfg').onclick = function () {
-  $('base').value = cfg('base') || $('provider').value; $('key').value = cfg('key'); $('model').value = cfg('model'); $('set').style.display = 'block';
-};
+$('new').onclick = function () { turns = []; pending = []; archive = null; made = new Map(); chips(); $('chat').textContent = ''; };
+function fill() {
+  var n = $('slot').value;
+  $('base').value = cfg('base' + n) || $('provider').value; $('key').value = cfg('key' + n); $('model').value = cfg('model' + n); $('models').hidden = true;
+}
+$('cfg').onclick = function () { fill(); $('set').style.display = 'block'; };
+$('slot').onchange = fill;
 $('provider').onchange = function () { $('base').value = $('provider').value; $('model').value = ''; $('models').hidden = true; };
 function store() {
-  try { localStorage.setItem('base', $('base').value.trim()); localStorage.setItem('key', $('key').value.trim()); localStorage.setItem('model', $('model').value.trim()); } catch (e) {}
+  var n = $('slot').value;
+  try { ['base', 'key', 'model'].forEach(function (k) { localStorage.setItem(k + n, $(k).value.trim()); }); } catch (e) {}
 }
 $('load').onclick = async function () {
   store();
   try {
-    var res = await call('/models'), list = (res.data || []).map(function (m) { return m.id.replace(/^models\//, ''); });
+    var res = await call('/models', null, $('slot').value), list = (res.data || []).map(function (m) { return m.id.replace(/^models\//, ''); });
     if (!list.length) throw new Error('ro\'yxat bo\'sh');
     $('models').textContent = '';
     ['— tanlang —'].concat(list).forEach(function (n) { $('models').appendChild(el('option', '', n)); });
