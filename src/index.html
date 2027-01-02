@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yordamchi AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;background:#17181b;color:#eee;font:15px system-ui,sans-serif}
+header,footer{display:flex;gap:8px;padding:8px;background:#222328;align-items:center}header b{flex:1}
+button{background:#3a5bd9;color:#fff;border:0;border-radius:8px;padding:10px 12px;font:inherit}button.g{background:#383a42}
+#chat{flex:1;overflow:auto;padding:10px}.m{padding:10px;border-radius:12px;margin:8px 0;white-space:pre-wrap;word-break:break-word}
+.u{background:#2d3a6b;margin-left:40px}.a{background:#25262b}.e{background:#5a2326}
+pre{background:#0d0e10;padding:8px;border-radius:8px;overflow:auto;white-space:pre;font-size:13px}
+.f{border:1px solid #4a4c55;border-radius:8px;padding:8px;margin:6px 0}.f button{margin:4px 6px 0 0;padding:6px 10px}
+textarea,input,select{width:100%;background:#2b2d33;color:#eee;border:0;border-radius:8px;padding:10px;font:inherit}
+footer textarea{flex:1;resize:none;height:44px}#chips{padding:0 10px;font-size:13px;color:#aab}
+#set{display:none;position:fixed;inset:0;background:#17181b;padding:16px;overflow:auto}label{display:block;margin:12px 0 4px}
+</style>
+<header><b>Yordamchi AI</b><button class="g" id="new">Yangi</button><button class="g" id="cfg">Sozlama</button></header>
+<div id="chat"></div><div id="chips"></div>
+<footer><button class="g" id="add">📎</button><textarea id="text" placeholder="Xabar yozing..."></textarea><button id="send">➤</button></footer>
+<input type="file" id="pick" multiple hidden>
+<div id="set">
+<label>Xizmat</label><select id="provider">
+<option value="https://generativelanguage.googleapis.com/v1beta/openai">Google Gemini</option>
+<option value="https://openrouter.ai/api/v1">OpenRouter</option>
+<option value="https://api.groq.com/openai/v1">Groq</option>
+<option value="">Boshqa (manzilni o'zim yozaman)</option></select>
+<label>Manzil (https://...)</label><input id="base">
+<label>API kalit (faqat shu telefonda saqlanadi)</label><input id="key" type="password">
+<label>Model</label><button class="g" id="load">Modellar ro'yxatini olish</button><select id="models" hidden></select><input id="model" placeholder="model nomi">
+<p><button id="ok">Saqlash</button></p>
+<p style="color:#aab">Kalitni hech kimga yubormang va skrinshot qilmang. AI xato qilishi mumkin, muhim fayllarning nusxasini saqlang.</p>
+</div>
+<script src="app.js"></script>
