@@ -25,7 +25,7 @@ var ADDON = "Addon so'ralganda tez 'imkonsiz' dema. Avval so'rovni qismlarga bo'
   "Replay: harakatni har 2 tickda massivga yozib, vanilla armor_stand yoki boshqa entity'ni teleport qilib qayta o'ynatsa bo'ladi; kamera nuqtalari orasida easeOptions bilan silliq o'tiladi. " +
   "O'yinchi skinini nusxalab va videoni faylga eksport qilib bo'lmaydi (ekran yozish bilan olinadi). Siz PNG rasm yarata olmaysan.";
 function system() { return SYSTEM + '\n' + ADDON + '\n' + TALK + (STYLE[cfg('who')] ? '\n' + STYLE[cfg('who')] : ''); }
-var turns = [], pending = [], archive = null, made = new Map(), waiting = {}, seq = 0;
+var turns = [], pending = [], archive = null, made = new Map(), skins = new Map(), waiting = {}, seq = 0;
 
 /* ---------- zip (.mcaddon, .mcpack, .zip) ---------- */
 var CRC = (function () { var t = [], n, k, c; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -83,6 +83,14 @@ async function attach(file) {
     if (file.size > 8e6) throw new Error(name + ': rasm 8 MB dan katta');
     var img = new Uint8Array(await file.arrayBuffer());
     pending.push({ name: name, part: { type: 'image_url', image_url: { url: 'data:' + file.type + ';base64,' + b64(img) } } });
+    // skin o'lchamidagi PNG addon ichiga ham qo'shiladi (skrinshotlar qo'shilmaydi)
+    var size = skinSize(img);
+    if (size) {
+      var path = 'RP/textures/entity/skins/' + name.replace(/\.png$/i, '').toLowerCase().replace(/[^a-z0-9_]+/g, '_') + '.png';
+      skins.set(path, img);
+      pending.push({ name: name + ' (skin)', part: { type: 'text', text: 'Bu rasm Minecraft skini (' + size + '). Ilova uni addonga o\'zi qo\'shadi: ' + path +
+        '. Client entity\'da texture sifatida "' + path.replace(/^RP\//, '').replace(/\.png$/, '') + '" deb yoz, geometriya geometry.humanoid.custom.' } });
+    }
     return;
   }
   var bytes = new Uint8Array(await file.arrayBuffer());
@@ -100,6 +108,11 @@ async function attach(file) {
   if (!isText(bytes)) throw new Error(name + ': bu turdagi faylni o\'qiy olmayman (matn, rasm, zip/mcaddon mumkin)');
   if (bytes.length > 150000) throw new Error(name + ': matn fayli juda katta');
   pending.push({ name: name, part: { type: 'text', text: 'Fayl ' + name + ':\n' + textOf(bytes) } });
+}
+function skinSize(b) {
+  if (b.length < 24 || b[0] !== 0x89 || b[1] !== 0x50) return '';
+  var v = new DataView(b.buffer, b.byteOffset), w = v.getUint32(16), h = v.getUint32(20);
+  return (w === 64 && (h === 64 || h === 32)) || (w === 128 && h === 128) ? w + 'x' + h : '';
 }
 function chips() { $('chips').textContent = pending.length ? 'Biriktirildi: ' + pending.map(function (p) { return p.name; }).join(', ') : ''; }
 
@@ -159,6 +172,7 @@ function render(text) {
     b.onclick = function () {
       var copy = new Map(target.files);
       changed.forEach(function (c) { copy.set(c[0], new TextEncoder().encode(c[1])); });
+      skins.forEach(function (bytes, path) { copy.set(path, bytes); });
       target.files = copy;
       Native.save(target.name.replace(/(\.\w+)$/, '_yangi$1'), b64(zip(copy)));
     };
@@ -171,6 +185,7 @@ function render(text) {
       a.onclick = function () {
         var out = new Map();
         made.forEach(function (body, path) { out.set(path, new TextEncoder().encode(body)); });
+        skins.forEach(function (bytes, path) { out.set(path, bytes); });
         Native.save('addon.mcaddon', b64(zip(out)));
       };
       box.appendChild(a);
@@ -255,7 +270,7 @@ $('pick').onchange = async function () {
   for (var f of Array.from($('pick').files)) { try { await attach(f); } catch (e) { bubble('e', e.message); } }
   $('pick').value = ''; chips();
 };
-$('new').onclick = function () { turns = []; pending = []; archive = null; made = new Map(); chips(); $('chat').textContent = ''; };
+$('new').onclick = function () { turns = []; pending = []; archive = null; made = new Map(); skins = new Map(); chips(); $('chat').textContent = ''; };
 function fill() {
   var n = $('slot').value;
   $('base').value = cfg('base' + n) || $('provider').value; $('key').value = cfg('key' + n); $('model').value = cfg('model' + n); $('models').hidden = true;
