@@ -1,0 +1,43 @@
+name: Yordamchi AI apk
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/apk.yml"
+      - "src/MainActivity.java"
+      - "src/AndroidManifest.xml"
+      - "src/index.html"
+      - "src/app.js"
+      - "src/icon.png"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: APK yig'ish
+        run: |
+          set -e
+          JAR=$ANDROID_HOME/platforms/android-34/android.jar
+          [ -f "$JAR" ] || JAR=$(ls -d $ANDROID_HOME/platforms/android-*/android.jar | sort -V | tail -1)
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          mkdir -p b/res/drawable b/assets b/classes
+          cp src/icon.png b/res/drawable/
+          cp src/index.html src/app.js b/assets/
+          $BT/aapt2 compile --dir b/res -o b/res.zip
+          $BT/aapt2 link -I "$JAR" --manifest src/AndroidManifest.xml -A b/assets -o b/app.apk b/res.zip
+          javac --release 8 -cp "$JAR" -d b/classes src/MainActivity.java
+          $BT/d8 --min-api 29 --lib "$JAR" --output b $(find b/classes -name '*.class')
+          (cd b && zip -q app.apk classes.dex)
+          $BT/zipalign -f 4 b/app.apk b/aligned.apk
+          keytool -genkeypair -keystore b/key.jks -storepass yordamchi -keypass yordamchi -alias app -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Yordamchi"
+          $BT/apksigner sign --ks b/key.jks --ks-pass pass:yordamchi --out YordamchiAI.apk b/aligned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YordamchiAI
+          path: YordamchiAI.apk
